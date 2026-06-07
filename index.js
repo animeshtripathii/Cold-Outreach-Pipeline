@@ -118,3 +118,4 @@ run().catch((err) => {
   console.log('         successfully will have saved a JSON checkpoint file.\n');
   process.exit(1);
 });
+// Final orchestrator check
