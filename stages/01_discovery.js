@@ -1,1 +1,1 @@
-export async function runDiscovery() { console.log('Discovery stage init'); }
+export async function runDiscovery(domain) { console.log('Enriching domain: ' + domain); }
