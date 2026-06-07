@@ -164,3 +164,5 @@ node index.js stripe.com
 * **Exponential Backoff**: Configured under `utils/rateLimiter.js` to intercept HTTP `429` (rate limits) and `5xx` (server issues) to retry requests automatically.
 * **Delay Intervals**: Respects Prospeo's limits by applying a **3.2-second sleep** between queries.
 * **Audit Checkpointing**: Intermediate state files are saved to `data/` at the end of each stage. If you abort the pipeline, you can run Stage 4 immediately using the already saved `data/verified.json` without wasting API credits.
+
+<!-- Last update commit -->
