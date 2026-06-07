@@ -25,3 +25,5 @@ const logger = {
 };
 
 export default logger;
+
+// Logger finalized
