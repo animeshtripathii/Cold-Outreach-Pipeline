@@ -1,0 +1,12 @@
+# Environment — never commit real keys
+.env
+
+# Runtime data files (checkpoint outputs)
+data/
+
+# Node modules
+node_modules/
+
+# OS artifacts
+.DS_Store
+Thumbs.db
