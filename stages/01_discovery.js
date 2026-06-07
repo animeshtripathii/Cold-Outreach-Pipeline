@@ -1,15 +1,6 @@
-/**
- * stages/01_discovery.js — Apollo.io Discovery Stage
- *
- * Takes a seed domain, enriches it to extract basic firmographic data,
- * then searches for B2B tech lookalike companies filtered by headcount
- * band and tech-sector keyword tags.
- *
- * A blocklist filters out well-known non-target domains (media, incubators)
- * that Apollo often returns as false positives for broad tag searches.
- *
- * Output shape: Array<{ domain, name }>
- */
+// Stage 1 — Company discovery via Apollo.io
+// Enriches the seed domain to get firmographic data, then searches for
+// lookalike B2B companies in the same size/sector band.
 
 import axios from 'axios';
 import fs from 'fs/promises';
@@ -23,7 +14,7 @@ const APOLLO_HEADERS = {
   'Content-Type': 'application/json',
 };
 
-// Domains that are media outlets, incubators, or known Apollo false positives
+// Known false positives Apollo returns for broad industry tag searches
 const BLOCKLIST = new Set([
   'hbr.org', 'ycombinator.com', 'google.com', 'microsoft.com',
   'amazon.com', 'linkedin.com', 'ted.com', 'thefemalelead.com',
@@ -32,9 +23,9 @@ const BLOCKLIST = new Set([
 ]);
 
 /**
- * Enriches the seed domain to retrieve its firmographic data.
+ * Fetches firmographic data for the seed domain.
  * @param {string} domain
- * @returns {Promise<object | null>} The company organization profile, or null on error
+ * @returns {Promise<object | null>}
  */
 async function enrichSeedDomain(domain) {
   logger.info(`[Discovery] Enriching seed domain: ${domain}`);
@@ -48,80 +39,55 @@ async function enrichSeedDomain(domain) {
       { label: `Apollo enrich(${domain})` }
     );
     const org = response.data?.organization;
-    const name = org?.name ?? domain;
-    logger.success(`[Discovery] Seed company identified: "${name}"`);
+    logger.success(`[Discovery] Seed company identified: "${org?.name ?? domain}"`);
     return org;
   } catch (err) {
-    // Non-fatal — we can still run the search without the enrichment
-    logger.warn(`[Discovery] Could not enrich seed domain (${err?.response?.status ?? err.message}). Proceeding anyway.`);
+    // Non-fatal — search still runs without seed profile
+    logger.warn(`[Discovery] Seed enrich failed (${err?.response?.status ?? err.message}). Proceeding.`);
     return null;
   }
 }
 
 /**
- * Searches Apollo for B2B tech companies in a similar size band and sector.
- * @param {string} seedDomain — excluded from results
- * @param {object | null} seedProfile — the enriched organization data of the seed
+ * Searches Apollo for B2B companies similar in size and sector to the seed.
+ * Headcount ranges, keyword tags, and location are all derived from the seed profile.
+ *
+ * @param {string} seedDomain
+ * @param {object | null} seedProfile
  * @returns {Promise<Array<{ domain, name }>>}
  */
 async function findLookalikes(seedDomain, seedProfile) {
   logger.info(`[Discovery] Searching for B2B lookalike companies…`);
 
-  // 1. Dynamic Headcount Ranges
-  let headcountRanges = ['51,200', '201,500']; // Default fallback
+  // Map seed headcount to neighbouring size bands
+  let headcountRanges = ['51,200', '201,500'];
   const empCount = seedProfile?.estimated_num_employees;
   if (empCount) {
-    if (empCount <= 10) {
-      headcountRanges = ['1,10', '11,20'];
-    } else if (empCount <= 20) {
-      headcountRanges = ['1,10', '11,20', '21,50'];
-    } else if (empCount <= 50) {
-      headcountRanges = ['11,20', '21,50', '51,200'];
-    } else if (empCount <= 200) {
-      headcountRanges = ['21,50', '51,200', '201,500'];
-    } else if (empCount <= 500) {
-      headcountRanges = ['51,200', '201,500', '501,1000'];
-    } else if (empCount <= 1000) {
-      headcountRanges = ['201,500', '501,1000', '1001,2000'];
-    } else if (empCount <= 2000) {
-      headcountRanges = ['501,1000', '1001,2000', '2001,5000'];
-    } else if (empCount <= 5000) {
-      headcountRanges = ['1001,2000', '2001,5000', '5001,10000'];
-    } else if (empCount <= 10000) {
-      headcountRanges = ['2001,5000', '5001,10000', '10001'];
-    } else {
-      headcountRanges = ['5001,10000', '10001'];
-    }
+    if (empCount <= 10)    headcountRanges = ['1,10', '11,20'];
+    else if (empCount <= 20)   headcountRanges = ['1,10', '11,20', '21,50'];
+    else if (empCount <= 50)   headcountRanges = ['11,20', '21,50', '51,200'];
+    else if (empCount <= 200)  headcountRanges = ['21,50', '51,200', '201,500'];
+    else if (empCount <= 500)  headcountRanges = ['51,200', '201,500', '501,1000'];
+    else if (empCount <= 1000) headcountRanges = ['201,500', '501,1000', '1001,2000'];
+    else if (empCount <= 2000) headcountRanges = ['501,1000', '1001,2000', '2001,5000'];
+    else if (empCount <= 5000) headcountRanges = ['1001,2000', '2001,5000', '5001,10000'];
+    else if (empCount <= 10000) headcountRanges = ['2001,5000', '5001,10000', '10001'];
+    else headcountRanges = ['5001,10000', '10001'];
   }
 
-  // 2. Dynamic Industry / Keyword Tags
+  // Pull industry/keyword tags from seed profile
   let keywordTags = [];
-  if (Array.isArray(seedProfile?.industries)) {
-    keywordTags.push(...seedProfile.industries.slice(0, 2));
-  } else if (seedProfile?.industry) {
-    keywordTags.push(seedProfile.industry);
-  }
-  if (Array.isArray(seedProfile?.keywords)) {
-    keywordTags.push(...seedProfile.keywords.slice(0, 3));
-  }
-  
-  let finalTags = [...new Set(keywordTags)]
-    .map(t => t.trim())
-    .filter(t => t.length > 2);
+  if (Array.isArray(seedProfile?.industries)) keywordTags.push(...seedProfile.industries.slice(0, 2));
+  else if (seedProfile?.industry) keywordTags.push(seedProfile.industry);
+  if (Array.isArray(seedProfile?.keywords)) keywordTags.push(...seedProfile.keywords.slice(0, 3));
 
-  if (finalTags.length === 0) {
-    finalTags = ['SaaS', 'Software', 'Fintech']; // Default fallback
-  } else {
-    finalTags = finalTags.slice(0, 5); // Cap at 5 tags
-  }
+  let finalTags = [...new Set(keywordTags)].map(t => t.trim()).filter(t => t.length > 2);
+  if (finalTags.length === 0) finalTags = ['SaaS', 'Software', 'Fintech'];
+  else finalTags = finalTags.slice(0, 5);
 
-  // 3. Dynamic Location
-  let locations = [];
-  if (seedProfile?.country) {
-    locations.push(seedProfile.country);
-  } else {
-    locations.push('United States', 'United Kingdom'); // Default fallback
-  }
+  const locations = seedProfile?.country
+    ? [seedProfile.country]
+    : ['United States', 'United Kingdom'];
 
   const payload = {
     organization_num_employees_ranges: headcountRanges,
@@ -137,12 +103,7 @@ async function findLookalikes(seedDomain, seedProfile) {
   logger.info(`  • Country/Location : ${locations.join(', ')}`);
 
   const response = await withRetry(
-    () =>
-      axios.post(
-        `${config.apollo.baseUrl}/organizations/search`,
-        payload,
-        { headers: APOLLO_HEADERS }
-      ),
+    () => axios.post(`${config.apollo.baseUrl}/organizations/search`, payload, { headers: APOLLO_HEADERS }),
     { label: 'Apollo organization search' }
   );
 
@@ -170,7 +131,7 @@ async function findLookalikes(seedDomain, seedProfile) {
 }
 
 /**
- * Main exported function for Stage 1.
+ * Entry point for Stage 1.
  * @param {string} seedDomain
  * @returns {Promise<Array<{ domain, name }>>}
  */
@@ -179,7 +140,7 @@ export async function runDiscovery(seedDomain) {
   logger.info('━━  STAGE 1: DISCOVERY (Apollo.io)  ━━');
 
   const seedProfile = await enrichSeedDomain(seedDomain);
-  await sleep(500); // brief pause between Apollo calls
+  await sleep(500);
 
   const companies = await findLookalikes(seedDomain, seedProfile);
 
@@ -187,7 +148,6 @@ export async function runDiscovery(seedDomain) {
     throw new Error('[Discovery] No lookalike companies found. Try a different seed domain or broaden filters.');
   }
 
-  // Persist checkpoint — also creates the data/ directory for downstream stages
   await fs.mkdir(path.resolve('data'), { recursive: true });
   await fs.writeFile(
     path.resolve('data/companies.json'),

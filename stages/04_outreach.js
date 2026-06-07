@@ -1,50 +1,26 @@
-/**
- * stages/04_outreach.js — Brevo Email Outreach Stage
- *
- * Sends a personalised cold-outreach email to each verified lead using
- * the Brevo (formerly Sendinblue) Transactional Email API.
- *
- * Only reached AFTER the user confirms the safety checkpoint in index.js.
- *
- * Each email is sent individually so that:
- *   • Failures are isolated per recipient (one failure ≠ all fail)
- *   • Personalisation is per-contact (first name, title, company)
- *
- * An audit log is written to data/sent.json with the result of every
- * send attempt (success or error message).
- *
- * Output shape: Array<{
- *   firstName, lastName, email, companyName, title,
- *   messageId?: string,
- *   error?:     string,
- *   sentAt:     string (ISO timestamp)
- * }>
- */
+// Stage 4 — Cold outreach via Brevo Transactional Email API
+// Sends a personalised email to each verified lead from Stage 3.
+// Only runs after the user confirms the safety checkpoint in index.js.
+// Results are written to data/sent.json as an audit trail.
 
-import fs   from 'fs/promises';
+import fs from 'fs/promises';
 import path from 'path';
 import * as SibApiV3Sdk from '@getbrevo/brevo';
 import config from '../config.js';
 import logger from '../utils/logger.js';
 import { sleep } from '../utils/rateLimiter.js';
 
-// ─── Brevo SDK initialisation ────────────────────────────────────────────────
-
+// Initialise Brevo SDK — handle both old (apiKey map) and newer (setApiKey) SDK versions
 const apiInstance = new SibApiV3Sdk.TransactionalEmailsApi();
-
-// Support both legacy (apiKey map) and modern (defaultHeaders) auth methods
 if (apiInstance.authentications?.apiKey) {
   apiInstance.authentications.apiKey.apiKey = config.brevo.apiKey;
 } else {
-  // Newer SDK versions use setApiKey or defaultHeaders
   apiInstance.setApiKey(0, config.brevo.apiKey);
 }
 
-// ─── Email template ──────────────────────────────────────────────────────────
-
 /**
- * Generates the plain-text body for the outreach email.
- * @param {{ firstName: string, title: string, companyName: string }} lead
+ * Builds the plain-text version of the outreach email.
+ * @param {{ firstName: string, companyName: string }} lead
  * @returns {string}
  */
 function buildTextBody(lead) {
@@ -66,8 +42,8 @@ function buildTextBody(lead) {
 }
 
 /**
- * Generates the HTML body for the outreach email.
- * @param {{ firstName: string, title: string, companyName: string }} lead
+ * Builds the HTML version of the outreach email.
+ * @param {{ firstName: string, companyName: string }} lead
  * @returns {string}
  */
 function buildHtmlBody(lead) {
@@ -89,10 +65,8 @@ function buildHtmlBody(lead) {
 `.trim();
 }
 
-// ─── Send function ───────────────────────────────────────────────────────────
-
 /**
- * Sends a single email to one lead via Brevo.
+ * Sends one email via Brevo and returns the result.
  * @param {object} lead
  * @returns {Promise<{ messageId?: string, error?: string }>}
  */
@@ -119,12 +93,10 @@ async function sendEmail(lead) {
   }
 }
 
-// ─── Stage export ────────────────────────────────────────────────────────────
-
 /**
- * Main exported function for Stage 4.
- * @param {Array} verifiedLeads — from Stage 3
- * @returns {Promise<Array>} — audit log
+ * Entry point for Stage 4.
+ * @param {Array} verifiedLeads - output from Stage 3
+ * @returns {Promise<Array>} audit log entries
  */
 export async function sendEmails(verifiedLeads) {
   logger.divider();
@@ -139,7 +111,7 @@ export async function sendEmails(verifiedLeads) {
 
     const { messageId, error } = await sendEmail(lead);
 
-    const entry = {
+    auditLog.push({
       firstName:   lead.firstName,
       lastName:    lead.lastName,
       email:       lead.email,
@@ -148,9 +120,7 @@ export async function sendEmails(verifiedLeads) {
       sentAt:      new Date().toISOString(),
       ...(messageId ? { messageId } : {}),
       ...(error     ? { error     } : {}),
-    };
-
-    auditLog.push(entry);
+    });
 
     if (error) {
       logger.error(`[Outreach] ✖ FAILED for ${lead.email} — ${error}`);
@@ -158,11 +128,9 @@ export async function sendEmails(verifiedLeads) {
       logger.success(`[Outreach] ✔ Sent → ${lead.email}  (messageId: ${messageId})`);
     }
 
-    // Brief pause between sends — avoids triggering Brevo burst limits
-    await sleep(500);
+    await sleep(500); // small gap to avoid Brevo burst triggers
   }
 
-  // Persist audit log
   await fs.mkdir(path.resolve('data'), { recursive: true });
   await fs.writeFile(
     path.resolve('data/sent.json'),
